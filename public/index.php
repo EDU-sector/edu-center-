@@ -24,10 +24,19 @@ try {
     $where = [];
     $params = [];
 
-    if ($searchQuery !== '') {
-        $where[] = '(i.name LIKE :q OR l.city LIKE :q OR c.name LIKE :q)';
-        $params[':q'] = '%' . $searchQuery . '%';
-    }
+   if ($searchQuery !== '') {
+    $where[] = '(
+        i.name LIKE :name_q
+        OR l.city LIKE :city_q
+        OR c.name LIKE :category_q
+    )';
+
+    $like = '%' . $searchQuery . '%';
+
+    $params[':name_q'] = $like;
+    $params[':city_q'] = $like;
+    $params[':category_q'] = $like;
+}
 
     if ($selectedCategory !== '') {
         $where[] = 'c.name = :category';
