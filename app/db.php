@@ -13,7 +13,7 @@ function getEnvValue(string $key, string $default = ''): string
 function getDbConnection(): PDO
 {
     $host = getEnvValue('DB_HOST', '127.0.0.1');
-    $port = getEnvValue('DB_PORT', '3306');
+    $port = getEnvValue('DB_PORT', '3307');
     $dbname = getEnvValue('DB_NAME', 'edutricity');
     $username = getEnvValue('DB_USER', 'root');
     $password = getEnvValue('DB_PASS', '');

@@ -1,5 +1,10 @@
+
+
 <?php
+
 require_once __DIR__ . '/../app/db.php';
+require_once __DIR__ . '/../includes/header.php';
+require_once __DIR__ . '/../includes/footer.php';
 
 $searchQuery = trim($_GET['q'] ?? '');
 $selectedCategory = trim($_GET['category'] ?? '');
