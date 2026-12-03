@@ -1,71 +1,50 @@
-
-
 <?php
 
-require_once __DIR__ . '/../app/db.php';
+require_once __DIR__ . '/../app/bootstrap.php';
 require_once __DIR__ . '/../includes/header.php';
 require_once __DIR__ . '/../includes/footer.php';
 
-$searchQuery = trim($_GET['q'] ?? '');
-$selectedCategory = trim($_GET['category'] ?? '');
-$showSuccess = isset($_GET['success']) && $_GET['success'] === '1';
-$showError = isset($_GET['error']) && $_GET['error'] === '1';
+$searchQuery = clip(trim((string) ($_GET['q'] ?? '')), 100);
+$selectedCategory = clip(trim((string) ($_GET['category'] ?? '')), 100);
+$selectedCity = clip(trim((string) ($_GET['city'] ?? '')), 100);
 
 $categories = [];
+$cities = [];
 $institutions = [];
 $metrics = ['institutions' => 0, 'cities' => 0, 'categories' => 0];
+$dbError = false;
 
 try {
     $pdo = getDbConnection();
-
-    $categoriesStmt = $pdo->query('SELECT name FROM categories ORDER BY name ASC');
-    $categories = $categoriesStmt->fetchAll(PDO::FETCH_COLUMN);
-
-    $where = [];
-    $params = [];
-
-   if ($searchQuery !== '') {
-    $where[] = '(
-        i.name LIKE :name_q
-        OR l.city LIKE :city_q
-        OR c.name LIKE :category_q
-    )';
-
-    $like = '%' . $searchQuery . '%';
-
-    $params[':name_q'] = $like;
-    $params[':city_q'] = $like;
-    $params[':category_q'] = $like;
-}
-
-    if ($selectedCategory !== '') {
-        $where[] = 'c.name = :category';
-        $params[':category'] = $selectedCategory;
-    }
-
-    $sql = 'SELECT i.id, i.name, i.ownership, i.description, i.fee_range, i.website, l.city, c.name AS category
-            FROM institutions i
-            INNER JOIN locations l ON l.id = i.city_id
-            INNER JOIN categories c ON c.id = i.category_id';
-
-    if ($where !== []) {
-        $sql .= ' WHERE ' . implode(' AND ', $where);
-    }
-
-    $sql .= ' ORDER BY i.name ASC';
-
-    $stmt = $pdo->prepare($sql);
-    $stmt->execute($params);
-    $institutions = $stmt->fetchAll();
-
-    $metrics['institutions'] = (int) $pdo->query('SELECT COUNT(*) FROM institutions')->fetchColumn();
-    $metrics['cities'] = (int) $pdo->query('SELECT COUNT(*) FROM locations')->fetchColumn();
-    $metrics['categories'] = (int) $pdo->query('SELECT COUNT(*) FROM categories')->fetchColumn();
+    $categories = fetchCategoryNames($pdo);
+    $cities = fetchCityNames($pdo);
+    $institutions = fetchInstitutions($pdo, [
+        'q' => $searchQuery,
+        'category' => $selectedCategory,
+        'city' => $selectedCity,
+    ]);
+    $metrics = fetchMetrics($pdo);
 } catch (Throwable $e) {
-    $showError = true;
+    error_log('EduTricity index error: ' . $e->getMessage());
+    $dbError = true;
 }
 
-renderHeader('EduTricity | Discover institutions across the Tricity');
+// Suggestion form feedback (set by process-suggestion.php)
+$old = $_SESSION['suggest_old'] ?? [];
+unset($_SESSION['suggest_old']);
+
+/** Build a directory URL keeping the other active filters. */
+function directoryUrl(array $override = []): string
+{
+    global $searchQuery, $selectedCategory, $selectedCity;
+    $params = array_merge(['q' => $searchQuery, 'category' => $selectedCategory, 'city' => $selectedCity], $override);
+    $params = array_filter($params, static fn ($v) => $v !== '' && $v !== null);
+    return '/index.php' . ($params ? '?' . http_build_query($params) : '') . '#institutions';
+}
+
+$hasFilters = $searchQuery !== '' || $selectedCategory !== '' || $selectedCity !== '';
+
+renderHeader('EduTricity | Discover institutions across the Tricity', ['home' => true]);
 ?>
 
 <div class="layout">
@@ -75,23 +54,38 @@ renderHeader('EduTricity | Discover institutions across the Tricity');
             <h2>EduTricity</h2>
         </div>
 
-        <nav aria-label="Sidebar navigation">
-            <a href="#institutions">Institutions</a>
-            <a href="#popular">Popular</a>
-            <a href="#compare">Compare</a>
-            <a href="#faqs">FAQs</a>
-            <a href="#suggest">Suggest</a>
+        <nav class="side-nav" aria-label="Sidebar navigation">
+            <a href="#institutions" data-scroll>Institutions</a>
+            <a href="#popular" data-scroll>Popular</a>
+            <a href="#compare" data-scroll>Compare</a>
+            <a href="#faqs" data-scroll>FAQs</a>
+            <a href="#suggest" data-scroll>Suggest</a>
         </nav>
 
-        <div>
+        <div class="side-filter">
             <h3>Categories</h3>
             <?php foreach ($categories as $category): ?>
-                <a href="/index.php?category=<?= urlencode((string) $category); ?><?= $searchQuery !== '' ? '&q=' . urlencode($searchQuery) : ''; ?>"><?= htmlspecialchars((string) $category, ENT_QUOTES, 'UTF-8'); ?></a>
+                <a href="<?= e(directoryUrl(['category' => $category === $selectedCategory ? '' : $category])); ?>"
+                   class="<?= $category === $selectedCategory ? 'is-active' : ''; ?>"><?= e($category); ?></a>
             <?php endforeach; ?>
         </div>
+
+        <?php if ($cities): ?>
+        <div class="side-filter">
+            <h3>Location</h3>
+            <?php foreach ($cities as $city): ?>
+                <a href="<?= e(directoryUrl(['city' => $city === $selectedCity ? '' : $city])); ?>"
+                   class="<?= $city === $selectedCity ? 'is-active' : ''; ?>"><?= e($city); ?></a>
+            <?php endforeach; ?>
+        </div>
+        <?php endif; ?>
     </aside>
 
     <main>
+        <?php if ($dbError): ?>
+            <div class="flash error" role="alert">The institution database could not be reached right now. Please check that MySQL is running and that the <code>DB_*</code> settings in <code>.env</code> are correct.</div>
+        <?php endif; ?>
+
         <section class="panel hero" id="popular">
             <div class="hero-copy">
                 <p class="eyebrow">Education discovery for the Tricity</p>
@@ -99,30 +93,21 @@ renderHeader('EduTricity | Discover institutions across the Tricity');
                 <p>Explore schools, colleges, universities, coaching centres, and skill-development institutes across Chandigarh, Mohali, and Panchkula.</p>
 
                 <div class="hero-actions">
-                    <a href="#institutions" class="primary-btn">Explore institutions</a>
-                    <a href="#compare" class="ghost-btn light-ghost">Compare options</a>
+                    <a href="#institutions" class="primary-btn" data-scroll>Explore institutions</a>
+                    <a href="#compare" class="ghost-btn light-ghost" data-scroll>Compare options</a>
                 </div>
 
                 <div class="location-tags" aria-label="Supported locations">
-                    <span>Chandigarh</span>
-                    <span>Mohali</span>
-                    <span>Panchkula</span>
+                    <?php foreach (TRICITY_CITIES as $c): ?>
+                        <a href="<?= e(directoryUrl(['city' => $c])); ?>"><?= e($c); ?></a>
+                    <?php endforeach; ?>
                 </div>
             </div>
 
             <div class="hero-metrics" aria-label="Platform metrics">
-                <div>
-                    <strong><?= htmlspecialchars((string) $metrics['institutions'], ENT_QUOTES, 'UTF-8'); ?></strong>
-                    <span>Institutions</span>
-                </div>
-                <div>
-                    <strong><?= htmlspecialchars((string) $metrics['cities'], ENT_QUOTES, 'UTF-8'); ?></strong>
-                    <span>Cities</span>
-                </div>
-                <div>
-                    <strong><?= htmlspecialchars((string) $metrics['categories'], ENT_QUOTES, 'UTF-8'); ?></strong>
-                    <span>Categories</span>
-                </div>
+                <div><strong><?= e($metrics['institutions']); ?></strong><span>Institutions</span></div>
+                <div><strong><?= e($metrics['cities']); ?></strong><span>Cities</span></div>
+                <div><strong><?= e($metrics['categories']); ?></strong><span>Categories</span></div>
             </div>
         </section>
 
@@ -136,9 +121,9 @@ renderHeader('EduTricity | Discover institutions across the Tricity');
 
             <div class="grid sectors-grid">
                 <?php foreach ($categories as $category): ?>
-                    <a class="sector-card" href="/index.php?category=<?= urlencode((string) $category); ?>">
-                        <span>🎓</span>
-                        <h3><?= htmlspecialchars((string) $category, ENT_QUOTES, 'UTF-8'); ?></h3>
+                    <a class="sector-card" href="<?= e(directoryUrl(['category' => $category])); ?>">
+                        <span aria-hidden="true">🎓</span>
+                        <h3><?= e($category); ?></h3>
                     </a>
                 <?php endforeach; ?>
             </div>
@@ -149,55 +134,89 @@ renderHeader('EduTricity | Discover institutions across the Tricity');
                 <div>
                     <p class="eyebrow">Discovery</p>
                     <h2>Institutions</h2>
+                    <?php if ($hasFilters && !$dbError): ?>
+                        <p class="result-count"><?= count($institutions); ?> result<?= count($institutions) === 1 ? '' : 's'; ?>
+                            <?php if ($searchQuery !== ''): ?> for “<?= e($searchQuery); ?>”<?php endif; ?>
+                            <?php if ($selectedCategory !== ''): ?> · <?= e($selectedCategory); ?><?php endif; ?>
+                            <?php if ($selectedCity !== ''): ?> · <?= e($selectedCity); ?><?php endif; ?>
+                        </p>
+                    <?php endif; ?>
                 </div>
-                <?php if ($searchQuery !== '' || $selectedCategory !== ''): ?>
-                    <a href="/index.php" class="ghost-btn">Clear filters</a>
+                <?php if ($hasFilters): ?>
+                    <a href="/index.php#institutions" class="ghost-btn dark-ghost">Clear filters</a>
                 <?php endif; ?>
             </div>
 
             <?php if ($institutions === []): ?>
                 <div class="panel empty-state">
-                    <p>No institutions match your current search.</p>
+                    <p><?= $dbError ? 'Institutions cannot be loaded at the moment.' : 'No institutions match your current search.'; ?></p>
                 </div>
             <?php else: ?>
-                <div class="institution-grid">
-                    <?php foreach ($institutions as $institution): ?>
-                        <article class="institution-card">
-                            <span class="badge neutral"><?= htmlspecialchars((string) $institution['category'], ENT_QUOTES, 'UTF-8'); ?></span>
-                            <h3><?= htmlspecialchars((string) $institution['name'], ENT_QUOTES, 'UTF-8'); ?></h3>
-                            <p class="meta"><?= htmlspecialchars((string) $institution['city'], ENT_QUOTES, 'UTF-8'); ?> · <?= htmlspecialchars((string) $institution['ownership'], ENT_QUOTES, 'UTF-8'); ?></p>
-                            <p><?= htmlspecialchars((string) $institution['description'], ENT_QUOTES, 'UTF-8'); ?></p>
-                            <ul>
-                                <li>Fee range: <?= htmlspecialchars((string) ($institution['fee_range'] ?: 'Not available'), ENT_QUOTES, 'UTF-8'); ?></li>
-                                <?php if (!empty($institution['website'])): ?>
-                                    <li><a href="<?= htmlspecialchars((string) $institution['website'], ENT_QUOTES, 'UTF-8'); ?>" target="_blank" rel="noopener noreferrer">Official website</a></li>
-                                <?php endif; ?>
-                            </ul>
-                        </article>
-                    <?php endforeach; ?>
-                </div>
+                <form method="get" action="/compare.php" id="compare-form" data-compare-max="3">
+                    <div class="institution-grid">
+                        <?php foreach ($institutions as $institution): ?>
+                            <?php $site = displayableWebsite($institution['website'] ?? null); ?>
+                            <?php $img = safeImageSrc($institution['image_url'] ?? null); ?>
+                            <article class="institution-card">
+                                <a class="card-photo" href="/institution.php?id=<?= (int) $institution['id']; ?>" tabindex="-1" aria-hidden="true">
+                                    <img src="<?= e($img ?? '/assets/img/placeholder-campus.svg'); ?>"
+                                         alt="<?= e($img !== null ? (($institution['image_alt'] ?? '') !== '' ? $institution['image_alt'] : $institution['name'] . ' campus') : ''); ?>"
+                                         width="600" height="375" loading="lazy" decoding="async" referrerpolicy="no-referrer"<?= $img !== null ? ' data-fallback' : ''; ?>>
+                                </a>
+                                <div class="card-body">
+                                <div class="card-top">
+                                    <span class="badge neutral"><?= e($institution['category']); ?></span>
+                                    <?php if (!inTricity($institution['city'])): ?>
+                                        <span class="badge accent">Outside Tricity</span>
+                                    <?php endif; ?>
+                                </div>
+                                <h3><a class="card-link" href="/institution.php?id=<?= (int) $institution['id']; ?>"><?= e($institution['name']); ?></a></h3>
+                                <p class="meta"><?= e($institution['city']); ?> · <?= e($institution['ownership']); ?></p>
+                                <p class="card-desc"><?= isMissing($institution['description']) ? '<span class="na">No description yet.</span>' : e($institution['description']); ?></p>
+                                <ul>
+                                    <li>Fee range: <?= showValue($institution['fee_range']); ?></li>
+                                    <?php if (!empty($institution['program_count'])): ?>
+                                        <li><?= (int) $institution['program_count']; ?> programme<?= (int) $institution['program_count'] === 1 ? '' : 's'; ?> listed</li>
+                                    <?php endif; ?>
+                                    <?php if ($site): ?>
+                                        <li><a href="<?= e($site); ?>" target="_blank" rel="noopener noreferrer">Official website</a></li>
+                                    <?php endif; ?>
+                                </ul>
+                                <div class="card-actions">
+                                    <a class="primary-btn small" href="/institution.php?id=<?= (int) $institution['id']; ?>">View details</a>
+                                    <label class="compare-check">
+                                        <input type="checkbox" name="ids[]" value="<?= (int) $institution['id']; ?>" data-name="<?= e($institution['name']); ?>">
+                                        <span>Compare</span>
+                                    </label>
+                                </div>
+                                </div>
+                            </article>
+                        <?php endforeach; ?>
+                    </div>
+
+                    <div class="compare-tray" id="compare-tray" hidden>
+                        <div class="tray-info">
+                            <strong id="tray-count">0 selected</strong>
+                            <span id="tray-names"></span>
+                        </div>
+                        <div class="tray-actions">
+                            <button type="button" class="ghost-btn dark-ghost" id="tray-clear">Clear</button>
+                            <button type="submit" class="primary-btn" id="tray-go">Compare selected</button>
+                        </div>
+                    </div>
+                </form>
             <?php endif; ?>
         </section>
 
-        <section id="compare">
+        <section id="compare" class="panel compare-intro">
             <div class="section-heading">
                 <div>
                     <p class="eyebrow">Compare</p>
                     <h2>Side-by-side overview</h2>
                 </div>
             </div>
-
-            <div class="compare-grid">
-                <?php foreach (array_slice($institutions, 0, 3) as $institution): ?>
-                    <article class="compare-card">
-                        <h3><?= htmlspecialchars((string) $institution['name'], ENT_QUOTES, 'UTF-8'); ?></h3>
-                        <p><strong>Location:</strong> <?= htmlspecialchars((string) $institution['city'], ENT_QUOTES, 'UTF-8'); ?></p>
-                        <p><strong>Category:</strong> <?= htmlspecialchars((string) $institution['category'], ENT_QUOTES, 'UTF-8'); ?></p>
-                        <p><strong>Ownership:</strong> <?= htmlspecialchars((string) $institution['ownership'], ENT_QUOTES, 'UTF-8'); ?></p>
-                        <p><strong>Fee:</strong> <?= htmlspecialchars((string) ($institution['fee_range'] ?: 'Not available'), ENT_QUOTES, 'UTF-8'); ?></p>
-                    </article>
-                <?php endforeach; ?>
-            </div>
+            <p>Tick <strong>Compare</strong> on up to three institutions above, then press <strong>Compare selected</strong> to see them side by side: location, category, ownership, fees, programmes and more. Anything we do not have shows as “Not available”.</p>
+            <p><a href="#institutions" class="primary-btn" data-scroll>Choose institutions</a></p>
         </section>
 
         <section id="faqs">
@@ -215,7 +234,7 @@ renderHeader('EduTricity | Discover institutions across the Tricity');
                 </details>
                 <details>
                     <summary>Which locations are covered?</summary>
-                    <p>We focus on Chandigarh, Mohali, and Panchkula.</p>
+                    <p>We focus on Chandigarh, Mohali, and Panchkula. A few nearby institutions outside the Tricity are included and marked “Outside Tricity”.</p>
                 </details>
                 <details>
                     <summary>What institutions can I find here?</summary>
@@ -223,7 +242,7 @@ renderHeader('EduTricity | Discover institutions across the Tricity');
                 </details>
                 <details>
                     <summary>Can I suggest a missing institution?</summary>
-                    <p>Yes. Use the suggestion form below to submit new institution details for review.</p>
+                    <p>Yes. Sign in (or create a free account), then use the suggestion form below. Suggestions are reviewed before anything is published.</p>
                 </details>
             </div>
         </section>
@@ -236,37 +255,44 @@ renderHeader('EduTricity | Discover institutions across the Tricity');
                 </div>
             </div>
 
-            <?php if ($showSuccess): ?>
-                <div class="flash success">Your suggestion has been submitted successfully.</div>
-            <?php endif; ?>
+            <?php renderFlash(); ?>
 
-            <?php if ($showError): ?>
-                <div class="flash error">Please complete the institution name and location fields before submitting.</div>
-            <?php endif; ?>
-
+            <?php if (!isUser()): ?>
+                <div class="signin-gate">
+                    <p><strong>Sign in to suggest an institution.</strong> It keeps spam out and lets us follow up if we need more detail. Browsing and comparing never need an account.</p>
+                    <p class="gate-actions">
+                        <a class="primary-btn" href="/login.php?next=<?= e(rawurlencode('/index.php#suggest')); ?>">Sign in</a>
+                        <a class="ghost-btn dark-ghost" href="/register.php?next=<?= e(rawurlencode('/index.php#suggest')); ?>">Create account</a>
+                    </p>
+                </div>
+            <?php else: ?>
+                <p class="muted">Signed in as <strong><?= e(currentUserName()); ?></strong>. Suggestions are reviewed before anything is published.</p>
             <form id="suggest-form" method="post" action="/process-suggestion.php" class="suggest-form">
+                <?= csrfField(); ?>
+                <div class="hp" aria-hidden="true">
+                    <label>Leave this empty <input type="text" name="contact_me_by_fax_only" tabindex="-1" autocomplete="off"></label>
+                </div>
                 <div class="field-row">
                     <label>
                         Institution name
-                        <input type="text" name="institution" placeholder="Enter institution name" required>
+                        <input type="text" name="institution" maxlength="255" placeholder="Enter institution name" value="<?= e($old['institution'] ?? ''); ?>" required>
                     </label>
                     <label>
                         Location
-                        <input type="text" name="location" placeholder="Chandigarh, Mohali, Panchkula" required>
+                        <input type="text" name="location" maxlength="150" placeholder="Chandigarh, Mohali, Panchkula" value="<?= e($old['location'] ?? ''); ?>" required>
                     </label>
                 </div>
 
                 <label>
                     Details
-                    <textarea name="details" rows="4" placeholder="Share the type of institution, courses, or other useful details"></textarea>
+                    <textarea name="details" rows="4" maxlength="2000" placeholder="Share the type of institution, courses, or other useful details"><?= e($old['details'] ?? ''); ?></textarea>
                 </label>
 
                 <button type="submit" class="primary-btn">Submit suggestion</button>
             </form>
+            <?php endif; ?>
         </section>
     </main>
 </div>
 
-<?php
-renderFooter();
-?>
+<?php renderFooter(); ?>

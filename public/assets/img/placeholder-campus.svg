@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" role="img" aria-label="Campus photograph not available">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e8f0ff"/><stop offset="1" stop-color="#cfdcf7"/></linearGradient></defs>
+  <rect width="800" height="500" fill="url(#g)"/>
+  <g fill="none" stroke="#7d93c4" stroke-width="10" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M250 290 L400 210 L550 290"/><path d="M280 290 V360 H520 V290"/><path d="M345 360 V310 H455 V360"/><path d="M400 210 V170"/>
+  </g>
+  <path d="M400 170 h46 l-12 14 l12 14 h-46 z" fill="#7d93c4"/>
+  <text x="400" y="425" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="26" fill="#6b7fae" font-weight="600">Campus photo coming soon</text>
+</svg>

@@ -38,3 +38,6 @@ backend/
 !render.yaml
 !package.json
 !package-lock.json
+
+# Keep the example config tracked
+!.env.example

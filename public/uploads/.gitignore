@@ -1,0 +1,5 @@
+# Admin-uploaded photos stay out of Git (back them up / persist them separately)
+*
+!.gitignore
+!.gitkeep
+!.htaccess
